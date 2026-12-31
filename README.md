@@ -6,7 +6,7 @@
         <th style="border: none">
             <h1> --- Bluetooth Demystifier --- </h1>
             <p><strong>Bluetooth Demystifier</strong> is a simple bluetooth enumerator, logger, identifier, sniffer, collector & plotter, that helps monitor Bluetooth Classic/BLE devices around you. It plots their signals over time providing real-time proximity data, and collects stats on Top Mac Addresses, Aliases, Vendors, UUIDs, and more. This can assist with locating lost devices, detecting if you are being followed, and give some insight into the Bluetooth darknet that exists all around us.</p>
-            <p>Have any questions 🐇? Reach out to us at [lostrabbitlabs.com](https://lostrabbitlabs.com)</p>
+            <p>Have any questions 🐇? Reach out to us at <a href="https://lostrabbitlabs.com">lostrabbitlabs.com</a></p>
         </th>
     </tr>
 </table>
@@ -33,6 +33,7 @@
 - **Resizable stats drawer** — drill into Top MAC Vendors, Manufacturer IDs, Observed Aliases, and Top UUIDs for whatever's currently shown (same time window, filter, and Top-N cap as the chart), with a drag handle to resize the drawer.
 - **Per-device CSV export** — export a device's full service/UUID history from its detail modal.
 - **JSON API** — HTTP endpoints for scripting and integrations.
+- **MCP server** — exposes the API to AI assistants like Claude Code, so a model can query your captured data and manage tags.
 - **Customizable dashboard** — configurable columns and theme colors.
 
 ---
@@ -41,7 +42,10 @@
 
 **Requirements:** Python 3.10+ on Linux (uses BlueZ over D-Bus).
 
+On Debian/Ubuntu, install the required system packages first:
+
 ```sh
+sudo apt-get install bluez rfkill
 git clone https://gitlab.com/lostrabbitlabs/bluetooth-demystifier.git
 cd bluetooth-demystifier
 pip install -r requirements.txt
@@ -56,6 +60,23 @@ sudo python3 app.py
 ```
 
 Then open `http://localhost:5000`. Running as root (or with equivalent passwordless sudo privileges) is required since scanning talks to BlueZ over the system D-Bus.
+
+---
+
+## Resetting / Cleanup
+
+To wipe captured data and start fresh, stop the scanner first (UI Stop button, or
+`python3 kill_monitor.py` if `app.py` isn't running) so nothing is mid-write, then
+delete the runtime files below. They regenerate on next launch — settings re-seed
+from the baseline, and the capture DBs are recreated when scanning starts.
+
+**Safe to delete** (including any `-wal` / `-shm` siblings):
+- `data/DBs/settings.db`, `bluetooth.db`, `bluetooth_histories.db`
+- `data/monitor_log.txt`, `data/errors.log`
+
+**Do NOT delete** `data/DBs/baseline/` — these seed files are not regenerated, and
+are where your own custom classifications live, so they survive a cleanup and seed
+every fresh `settings.db` (worth tailoring to your environment).
 
 ---
 
@@ -79,30 +100,9 @@ Target a single field with `field_name:"search text"` the field name, a colon, t
 
 **Examples:**
 
-```
-bt_type:"le"
-```
-Only LE devices.
-
-```
-bt_type:"le"+alias:"rabbit"
-```
-Only LE devices whose alias contains "rabbit".
-
-```
-bt_type:"le";alias:"rabbit"
-```
-LE devices, OR any device (of any type) whose alias contains "rabbit".
-
-```
-bt_type:"le"+rabbit
-```
-Only LE devices that also match "rabbit" somewhere in a general search field.
-
-```
-bt_type:"le";rabbit
-```
-LE devices, OR any device that matches "rabbit" somewhere in a general search field.
+- `bt_type:"le"` — only LE devices.
+- `bt_type:"le"+alias:"rabbit"` — LE devices **and** whose alias contains "rabbit".
+- `bt_type:"le";rabbit` — LE devices, **or** any device matching "rabbit" in a general search.
 
 ### Field definitions
 
@@ -120,6 +120,7 @@ LE devices, OR any device that matches "rabbit" somewhere in a general search fi
 - **data**: The contents of any service data the device has broadcast, whether matched as raw bytes or as decoded text.
 - **tags**: Any tag you've manually assigned to the device.
 - **bt_type**: Whether the device connects over classic Bluetooth (`bredr`) or Bluetooth Low Energy (`le`).
+- **named**: Whether the device has a real human alias. `named:"true"` shows only devices with an alias (hiding unnamed and MAC-only devices); `named:"false"` shows only unnamed / MAC-only devices.
 
 ---
 
@@ -149,16 +150,39 @@ LE devices, OR any device that matches "rabbit" somewhere in a general search fi
 | POST | `/api/monitor/stop` | Stop the scanner |
 | POST | `/api/monitor/restart` | Restart the scanner |
 | POST | `/api/monitor/clear-db` | Clear the capture database |
-| GET/POST | `/api/interface` | Get/set the Bluetooth adapter interface |
-| GET/POST | `/api/scan-mode` | Get/set scan mode (bredr/le/auto) |
-| GET/POST | `/api/auto-start` | Get/set auto-start on launch |
-| GET/POST | `/api/connect-timeout` | Get/set connect timeout |
-| GET/POST | `/api/auto-connect-latest` | Get/set auto-connect-to-latest |
-| GET/POST | `/api/auto-connect-latest-interval` | Get/set auto-connect interval |
-| GET/POST | `/api/periodic-restart` | Get/set periodic adapter restart |
-| GET/POST | `/api/periodic-restart-interval` | Get/set periodic restart interval |
-| GET/POST | `/api/columns` | Get/set visible dashboard columns |
-| GET/POST | `/api/theme-colors` | Get/set dashboard theme colors |
+| GET/POST | `/api/<setting>` | Read/write an individual setting: `interface`, `scan-mode`, `auto-start`, `connect-timeout`, `auto-connect-latest`(`-interval`), `periodic-restart`(`-interval`), `columns`, `theme-colors` |
+
+---
+
+## MCP server
+
+`mcp_server.py` exposes the API above to [MCP](https://modelcontextprotocol.io) clients such as Claude Code, so a model can query your captured Bluetooth data (and manage device tags) using the same operations as the dashboard. It is a thin proxy over the HTTP API.
+
+**It starts automatically with the app.** When you run `app.py`, it launches `mcp_server.py` as a child process and stops it again on exit. There is nothing to run by hand:
+
+```bash
+pip install -r requirements.txt   # pulls in the `mcp` and `httpx` deps
+python3 app.py                     # starts the web app AND the MCP server
+```
+
+By default the MCP server listens over the network on **`0.0.0.0:5001`** using the streamable-HTTP transport, with its endpoint at `/mcp` (i.e. `http://<host>:5001/mcp`). Point an MCP client at that URL:
+
+```bash
+claude mcp add --transport http bluetooth-demystifier http://localhost:5001/mcp
+```
+
+**Exposed tools:** every read/query endpoint (presence chart, stats, points, device detail, CSV exports, connection/monitor status, and all settings *getters*) plus tag management (`create_tag`, `rename_tag`, `delete_tag`, `add_device_tag`, `remove_device_tag`). Connection control, monitor control, settings *mutations*, and database-clearing endpoints are intentionally **not** exposed.
+
+**Configuration** (environment variables):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BT_DEMYSTIFIER_MCP_HOST` | `0.0.0.0` | Bind address for the MCP server |
+| `BT_DEMYSTIFIER_MCP_PORT` | `5001` | Bind port for the MCP server |
+| `BT_DEMYSTIFIER_MCP_TRANSPORT` | `streamable-http` | Set to `stdio` to run as a local stdio server instead |
+| `BT_DEMYSTIFIER_URL` | `http://localhost:5000` | Where the MCP server reaches the web API |
+
+Pass `--no-mcp` to `app.py` to skip launching the MCP server entirely.
 
 ---
 

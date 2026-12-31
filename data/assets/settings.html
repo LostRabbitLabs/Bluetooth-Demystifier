@@ -963,6 +963,7 @@ const COLUMN_LABELS = {
   first_seen: 'First seen',
   last_seen: 'Last seen',
   mac: 'MAC Address',
+  oui: 'OUI',
   tags: 'Tags',
   service_data: 'Service Data',
   type: 'Type',
@@ -975,12 +976,12 @@ const MAX_COLUMN_WIDTH = 400;
 
 // Mirrors app.py's DEFAULT_COLUMN_ORDER/DEFAULT_HIDDEN_COLUMNS/
 // DEFAULT_COLUMN_WIDTHS -- what "Reset to defaults" below restores.
-const DEFAULT_COLUMN_ORDER = ['count', 'rssi', 'uuid', 'first_seen', 'last_seen', 'mac', 'type', 'tags', 'service_data'];
-const DEFAULT_HIDDEN_COLUMNS = new Set(['mac', 'service_data']);
+const DEFAULT_COLUMN_ORDER = ['count', 'rssi', 'uuid', 'first_seen', 'last_seen', 'mac', 'oui', 'type', 'tags', 'service_data'];
+const DEFAULT_HIDDEN_COLUMNS = new Set(['mac', 'oui', 'service_data']);
 const DEFAULT_COLUMN_WIDTHS = {
   count: 50, rssi: 50, uuid: 50,
   first_seen: 110, last_seen: 110,
-  mac: 130, type: 65, tags: 160, service_data: 90,
+  mac: 130, oui: 160, type: 65, tags: 160, service_data: 90,
 };
 
 // Mirrors the server's column_config rows, in display order -- mutated

@@ -1,3 +1,7 @@
 dbus-python
 PyGObject
 Flask
+
+# MCP server (mcp_server.py)
+mcp
+httpx

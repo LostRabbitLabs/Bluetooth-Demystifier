@@ -225,10 +225,11 @@
   #chart-wrap { overflow-x: auto; position: relative; }
   svg { display: block; }
   .row-label { font: 11px ui-monospace, "SF Mono", Menlo, monospace; fill: #9fb3c8; }
-  /* Flags a device that has advertised more than one distinct alias -- see
-     multi_alias in app.py and pushRowLabel. Plain blue, not a theme color:
-     this is a fixed status indicator, not something Settings > Appearance
-     should be able to recolor away. */
+  /* Multi-alias indicator: a blue dot drawn in the row's icon run (see
+     pushRowLabel) for a device that has advertised more than one distinct alias
+     (multi_alias in app.py). Plain blue, not a theme color: a fixed status
+     indicator, not something Settings > Appearance should be able to recolor
+     away. */
   .multi-alias-dot { fill: #4a9eff; }
   .row-count { font: 11px ui-monospace, "SF Mono", Menlo, monospace; fill: #6d8299; }
   /* First/last-seen result cells only (not their column headers, which stay
@@ -236,8 +237,8 @@
      columns since a full date+time string is wider than a bare number. */
   .row-count-time { font-size: 8px; }
   .col-header { font: bold 10px sans-serif; fill: #6d8299; text-transform: uppercase; letter-spacing: 0.04em; }
-  .count-header, .alias-header, .uuid-header, .rssi-header, .first-seen-header, .last-seen-header, .mac-header, .tags-header, .service-data-header, .type-header { cursor: pointer; }
-  .count-header:hover, .alias-header:hover, .uuid-header:hover, .rssi-header:hover, .first-seen-header:hover, .last-seen-header:hover, .mac-header:hover, .tags-header:hover, .service-data-header:hover, .type-header:hover { fill: #cde; text-decoration: underline; }
+  .count-header, .alias-header, .uuid-header, .rssi-header, .first-seen-header, .last-seen-header, .mac-header, .oui-header, .tags-header, .service-data-header, .type-header { cursor: pointer; }
+  .count-header:hover, .alias-header:hover, .uuid-header:hover, .rssi-header:hover, .first-seen-header:hover, .last-seen-header:hover, .mac-header:hover, .oui-header:hover, .tags-header:hover, .service-data-header:hover, .type-header:hover { fill: #cde; text-decoration: underline; }
   .row-band-odd { fill: #ffffff08; }
   .tick-line { stroke: #ffffff14; stroke-width: 1; }
   .tick-label { font: bold 11px sans-serif; fill: var(--theme-accent, #4fd1c5); }
@@ -271,11 +272,30 @@
   #modal {
     background: #101820; border: 1px solid var(--theme-border, #2a3a4a); border-radius: 10px;
     width: min(880px, 92vw); max-height: 84vh;
-    padding: 1.25rem 1.5rem; position: relative;
-    display: grid; grid-template-columns: 220px 1fr; gap: 1.4rem;
+    min-width: 360px; min-height: 240px; max-width: 96vw;
+    padding: 1.9rem 1.5rem 1.25rem; position: relative;
+    display: grid; grid-template-columns: 220px 1fr; grid-template-rows: minmax(0, 1fr); gap: 1.4rem;
     overflow: hidden;
+    /* Dragged via #modal-drag-handle (translate offset, flex-centering stays
+       the origin) and resized via the native bottom-right grip. The single
+       minmax(0,1fr) row + min-height:0 on the panels lets #sidebar/#content
+       scroll internally and follow the modal's height as it's resized. */
+    resize: both;
+    transform: translate(var(--modal-dx, 0px), var(--modal-dy, 0px));
   }
   #modal-body { display: contents; }
+  #modal-drag-handle {
+    position: absolute; top: 0; left: 0; right: 2.4rem; height: 1.5rem;
+    cursor: move; touch-action: none; z-index: 1;
+    border-bottom: 1px solid #1e2a36; border-radius: 10px 10px 0 0;
+  }
+  #modal-drag-handle::after {
+    content: ""; position: absolute; top: 0.55rem; left: 50%;
+    width: 32px; height: 3px; transform: translateX(-50%);
+    border-radius: 2px; background: var(--theme-border, #2a3a4a);
+  }
+  #modal-drag-handle:hover::after { background: var(--theme-muted, #7d93a8); }
+  body.modal-dragging { cursor: move; user-select: none; }
   #modal-close {
     position: absolute; top: 0.6rem; right: 0.6rem;
     background: none; border: none; color: var(--theme-muted, #7d93a8); font-size: 1.2rem;
@@ -285,7 +305,7 @@
 
   #sidebar {
     border-right: 1px solid #1e2a36; padding-right: 1.25rem;
-    overflow-y: auto; max-height: calc(84vh - 2.5rem);
+    overflow-y: auto; min-height: 0;
     display: flex; flex-direction: column;
   }
   /* margin-top:auto pushes this to the bottom of #sidebar's flex column
@@ -294,7 +314,7 @@
      column's own content is tall enough to actually scroll. */
   .sidebar-footer {
     margin-top: auto; padding-top: 0.9rem; position: sticky; bottom: 0;
-    background: #101820;
+    background: #101820; display: flex; gap: 0.5rem;
   }
   #sidebar h2 { margin: 0 0 0.9rem; font-size: 1.05rem; line-height: 1.3; }
   .stat-tile {
@@ -306,8 +326,15 @@
   table.kv.compact { border-collapse: collapse; width: 100%; font-size: 0.78rem; margin: 0.9rem 0; }
   table.kv.compact th { display: block; text-align: left; color: var(--theme-muted, #7d93a8); padding-top: 0.5rem; font-weight: 500; }
   table.kv.compact td { display: block; padding: 0.05rem 0 0.1rem; word-break: break-word; }
+  /* Unique aliases list inside its compact kv cell. The per-alias OSINT
+     magnifying glass sits at the left of each line in place of a bullet, so the
+     list is unbulleted (list-style:none, no indent) and the shared .osint-btn's
+     left margin is flipped to the right here to space the glyph from the name. */
+  table.kv.compact td ul.alias-bullets { margin: 0; padding-left: 0; list-style: none; }
+  table.kv.compact td ul.alias-bullets li { padding: 0.05rem 0; }
+  table.kv.compact td ul.alias-bullets .osint-btn { margin: 0 0.35rem 0 0; }
 
-  #content { overflow-y: auto; max-height: calc(84vh - 2.5rem); padding-right: 0.25rem; }
+  #content { overflow-y: auto; min-height: 0; padding-right: 0.25rem; }
   #content h3 {
     margin: 0 0 0.4rem; font-size: 0.85rem; color: var(--theme-muted, #7d93a8); text-transform: uppercase;
     letter-spacing: 0.04em; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
@@ -316,6 +343,11 @@
   #content ul { margin: 0; padding-left: 1.1rem; font-size: 0.85rem; }
   #content li { margin: 0.2rem 0; }
   #content li.muted, #content .muted { color: #57708a; }
+  /* Advertised service UUIDs list: the per-UUID OSINT magnifying glass replaces
+     the bullet at the left of each line, so drop the disc/indent and space the
+     shared .osint-btn from the UUID that follows it. */
+  #content ul.uuid-list { list-style: none; padding-left: 0; }
+  #content ul.uuid-list .osint-btn { margin: 0 0.35rem 0 0; }
   #content code { font: 11px ui-monospace, "SF Mono", Menlo, monospace; color: #9fb3c8; }
   #content .decoded { margin-top: 0.15rem; color: var(--theme-success, #6bcf7f); font-size: 0.8rem; }
   /* "Windowed" so a long service data history (see record_service_data --
@@ -352,6 +384,16 @@
   .connect-btn[data-state="connected"]:hover { background: #3a1f1f; }
   .connect-btn:disabled { opacity: 0.6; cursor: default; }
   .connect-btn:disabled:hover { background: var(--theme-surface, #16202b); }
+
+  /* Magnifying-glass OSINT trigger shown to the right of the Manufacturer
+     value in the device modal (see runOsintSearch). Link-style: no chrome of
+     its own, just the glyph. */
+  .osint-btn {
+    background: none; border: none; padding: 0; margin-left: 0.35rem;
+    cursor: pointer; font-size: 0.85em; line-height: 1; opacity: 0.65;
+    vertical-align: baseline;
+  }
+  .osint-btn:hover { opacity: 1; }
 
   /* ---- toasts (see showToast) -- brief, non-blocking status popups for a
      device Connect/Disconnect (successful, unsuccessful, or the device
@@ -404,7 +446,7 @@
 <header>
   <img id="logo" src="/logo.png" alt="Bluetooth Demystifier logo">
   <div class="cluster" id="settings-cluster">
-    <a class="icon-btn" id="settings-link" href="/settings" aria-label="Settings">
+    <a class="icon-btn" id="settings-link" href="/settings" target="_blank" rel="noopener" aria-label="Settings">
       <svg viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="3"/>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -448,7 +490,7 @@
       <option value="equals" selected>Equals</option>
       <option value="not-equals">Not equals</option>
     </select>
-    <input type="text" id="filter-box" placeholder="address, alias, manufacturer, UUID, service data, emoji…  ; = or, + = and">
+    <input type="text" id="filter-box" title="Press Enter (or click Refresh) to apply the filter" placeholder="address, alias, manufacturer, UUID, service data, emoji, named:&quot;true&quot;…  ; = or, + = and">
   </div>
   <div class="cluster pad" id="top-select">
     <label><input type="checkbox" id="top-enabled"> Top</label>
@@ -460,6 +502,9 @@
     </button>
     <button class="ghost" id="auto-refresh-toggle" title="Auto-refresh every 2 seconds" aria-pressed="false">
       <svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></svg>
+    </button>
+    <button class="ghost" id="export-all-btn" title="Export all devices in the current filtered view to CSV">
+      <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Export
     </button>
   </div>
 </header>
@@ -491,6 +536,7 @@
 <div id="chart-wrap"><div id="empty">Loading...</div></div>
 <div id="modal-backdrop">
   <div id="modal">
+    <div id="modal-drag-handle" title="Drag to move"></div>
     <button id="modal-close" aria-label="Close">&times;</button>
     <div id="modal-body"></div>
   </div>
@@ -516,14 +562,11 @@ const TAGS_MAX_CHARS = 24;
 // row happens to have (0, 1, or several).
 const LABEL_ICON_SLOT = 14;
 const LABEL_ICON_GAP = 12;
-// Multi-alias indicator: a small dot right of Alias when a device has
-// advertised more than one distinct alias (see multi_alias/_multi_alias_
-// addresses in app.py). Positioned from the *rendered* name length rather
-// than a fixed offset, since Alias is variable-width; .row-label's font is
-// monospace, so each character is a fixed ~0.6em -- close enough at this
-// size for a small dot to sit right after the text without measuring it.
-const ALIAS_CHAR_WIDTH = 6.6; // 11px monospace glyph width, approx 0.6em
-const MULTI_ALIAS_DOT_GAP = 6;
+// Multi-alias indicator: a blue dot shown for a device that has advertised more
+// than one distinct alias (see multi_alias/_multi_alias_addresses in app.py).
+// It's drawn as an extra glyph in the row's icon run -- right after the category
+// emojis and reserved a slot by iconSlotCount/maxIcons -- so it lines up with
+// the icons and the name indent rather than trailing the variable-width alias.
 const MULTI_ALIAS_DOT_RADIUS = 3;
 const TOP_MARGIN = 30;
 const RIGHT_PADDING = 20;
@@ -558,6 +601,7 @@ const COLUMN_DEFS = {
     hint: 'Click to sort by last seen time', timeCell: true,
   },
   mac: { label: 'MAC Address', width: 130, headerClass: 'mac-header', hint: 'Click to sort by MAC address' },
+  oui: { label: 'OUI', width: 160, headerClass: 'oui-header', hint: 'Click to sort by OUI vendor (resolved from the MAC address OUI)' },
   tags: { label: 'Tags', width: 160, headerClass: 'tags-header', hint: 'Click to sort by tags' },
   service_data: {
     label: 'Service Data', width: 90, headerClass: 'service-data-header',
@@ -571,7 +615,7 @@ const COLUMN_DEFS = {
 // Columns whose sort cycles asc-first (like a name) rather than desc-first
 // (like a magnitude) -- see setSort. Alias itself isn't in COLUMN_DEFS (it's
 // not optional) but follows the same asc-first rule.
-const SORT_ASC_FIRST_KEYS = new Set(['alias', 'mac', 'tags', 'type']);
+const SORT_ASC_FIRST_KEYS = new Set(['alias', 'mac', 'oui', 'tags', 'type']);
 
 // Fallback used until /api/columns resolves (or if it fails) -- mirrors
 // app.py's DEFAULT_COLUMN_ORDER/DEFAULT_HIDDEN_COLUMNS/DEFAULT_COLUMN_WIDTHS
@@ -585,6 +629,7 @@ let columnConfig = [
   { key: 'first_seen', visible: true, width: 110 },
   { key: 'last_seen', visible: true, width: 110 },
   { key: 'mac', visible: false, width: 130 },
+  { key: 'oui', visible: false, width: 160 },
   { key: 'type', visible: true, width: 65 },
   { key: 'tags', visible: true, width: 160 },
   { key: 'service_data', visible: false, width: 90 },
@@ -621,8 +666,8 @@ function computeColumnLayout() {
   return { columns, plotStart: x };
 }
 
-const CATEGORY_COLORS = { RED: '#ff6b6b', YELLOW: '#ffd166', GREEN: '#6bcf7f', PINK: '#ff8fd1' };
-const DEFAULT_MARK_COLOR = '#4fd1c5'; // uncategorized device (no OUI/category match)
+const CATEGORY_COLORS = { RED: '#ff6b6b', YELLOW: '#ffd166', GREEN: '#6bcf7f', PINK: '#ff8fd1', ORANGE: '#FFA652' };
+const DEFAULT_MARK_COLOR = '#9fb3c8'; // uncategorized device (no OUI/category match)
 
 // Points view combines two encodings on the same dot: device category
 // (identity) picks the base hue (see CATEGORY_COLORS/markColor); RSSI
@@ -711,6 +756,14 @@ function splitIconGlyphs(icons) {
   return glyphs;
 }
 
+// How many icon-row slots a row occupies: its category emoji glyphs plus one for
+// the multi-alias dot when present (the dot is drawn like an extra emoji, see
+// pushRowLabel). Drives maxIcons so every row's name indents past the widest
+// icon run, dot included.
+function iconSlotCount(first) {
+  return splitIconGlyphs(first.icons || []).length + (first.multi_alias ? 1 : 0);
+}
+
 // Shared by render() and renderPoints(): draws a row's icons (a device can
 // match several categories -- see device_classifications) and alias/address
 // name as separate text elements so the name can be indented consistently
@@ -731,18 +784,22 @@ function pushRowLabel(svg, address, first, y, maxIcons, rowHeight) {
       `x="${6 + i * LABEL_ICON_SLOT}" y="${nameY}">${escapeXml(icon)}${title}</text>`
     );
   });
+  // Multi-alias dot, drawn as one more glyph in the icon run -- the slot right
+  // after this row's category emojis, centered in that slot and vertically
+  // aligned with them. maxIcons (via iconSlotCount) already reserves this slot,
+  // so the name still indents past it.
+  if (first.multi_alias) {
+    const dotSlot = icons.length;
+    svg.push(
+      `<circle class="multi-alias-dot" cx="${6 + dotSlot * LABEL_ICON_SLOT + 5}" cy="${nameY - 4}" r="${MULTI_ALIAS_DOT_RADIUS}">` +
+      `<title>This device has advertised more than one alias -- see its details for the full history</title></circle>`
+    );
+  }
   const nameX = maxIcons > 0 ? 6 + maxIcons * LABEL_ICON_SLOT + LABEL_ICON_GAP : 6;
   svg.push(
     `<text class="row-label" data-address="${escapeXml(address)}"${style} ` +
     `x="${nameX}" y="${nameY}">${escapeXml(name)}${title}</text>`
   );
-  if (first.multi_alias) {
-    const dotX = nameX + name.length * ALIAS_CHAR_WIDTH + MULTI_ALIAS_DOT_GAP;
-    svg.push(
-      `<circle class="multi-alias-dot" cx="${dotX}" cy="${nameY - 4}" r="${MULTI_ALIAS_DOT_RADIUS}">` +
-      `<title>This device has advertised more than one alias -- see its details for the full history</title></circle>`
-    );
-  }
 }
 
 function formatTick(ms, spanMs, step) {
@@ -909,7 +966,7 @@ function render(dots, windowStart, windowEnd) {
   // Computed before the header row so "Alias" can line up at the same x as
   // the name text itself (see pushRowLabel/nameX) -- not the fixed left
   // edge -- whenever any row in view actually has an icon.
-  const maxIcons = Math.max(0, ...sortedRows.map(r => splitIconGlyphs(r.first.icons || []).length));
+  const maxIcons = Math.max(0, ...sortedRows.map(r => iconSlotCount(r.first)));
   const aliasHeaderX = maxIcons > 0 ? 6 + maxIcons * LABEL_ICON_SLOT + LABEL_ICON_GAP : 6;
 
   const aliasArrow = sortState.key === 'alias' ? (sortState.dir === 'asc' ? ' ▲' : ' ▼') : '';
@@ -1003,7 +1060,7 @@ function renderPoints(points, windowStart, windowEnd) {
   // Computed before the header row so "Alias" can line up at the same x as
   // the name text itself (see pushRowLabel/nameX) -- not the fixed left
   // edge -- whenever any row in view actually has an icon.
-  const maxIcons = Math.max(0, ...sortedRows.map(r => splitIconGlyphs(r.first.icons || []).length));
+  const maxIcons = Math.max(0, ...sortedRows.map(r => iconSlotCount(r.first)));
   const aliasHeaderX = maxIcons > 0 ? 6 + maxIcons * LABEL_ICON_SLOT + LABEL_ICON_GAP : 6;
 
   const aliasArrow = sortState.key === 'alias' ? (sortState.dir === 'asc' ? ' ▲' : ' ▼') : '';
@@ -1401,7 +1458,7 @@ function rowMetrics(view, items) {
 function sortRows(rows) {
   const { key, dir } = sortState;
   if (!key || !dir) return [...rows].sort((a, b) => a.chrono - b.chrono);
-  const isString = key === 'alias' || key === 'mac' || key === 'tags' || key === 'type';
+  const isString = key === 'alias' || key === 'mac' || key === 'oui' || key === 'tags' || key === 'type';
   return [...rows].sort((a, b) => {
     let av, bv;
     if (key === 'alias') {
@@ -1410,6 +1467,9 @@ function sortRows(rows) {
     } else if (key === 'mac') {
       av = a.address.toLowerCase();
       bv = b.address.toLowerCase();
+    } else if (key === 'oui') {
+      av = (a.first.org_name || '').toLowerCase();
+      bv = (b.first.org_name || '').toLowerCase();
     } else if (key === 'tags') {
       av = (a.first.tags || []).join(', ').toLowerCase();
       bv = (b.first.tags || []).join(', ').toLowerCase();
@@ -1481,6 +1541,12 @@ function pushRowCells(svg, layout, row, y, rowHeight, countHint) {
       );
     } else if (key === 'mac') {
       svg.push(`<text class="${cls}" x="${x}" y="${ty}" text-anchor="end">${escapeXml(row.address)}</text>`);
+    } else if (key === 'oui') {
+      const vendor = row.first.org_name || '';
+      svg.push(
+        `<text class="${cls}" x="${x}" y="${ty}" text-anchor="end">${vendor ? escapeXml(truncate(vendor, TAGS_MAX_CHARS)) : ''}` +
+        (vendor ? `<title>${escapeXml(vendor)}</title>` : '') + `</text>`
+      );
     } else if (key === 'first_seen' || key === 'last_seen') {
       const ms = row[key];
       svg.push(
@@ -1668,8 +1734,13 @@ function decodeServiceData(uuid, hex) {
 // into one, with this as the only remaining way to tell them apart.
 function uuidList(list) {
   if (list.length === 0) return '<li class="muted">None observed</li>';
+  // The OSINT magnifying glass searches ONLY the raw UUID (u.uuid), not the
+  // whole rendered line (icon/name/type/solicited), per the data-osint-query.
   return list.map(u =>
-    `<li>${u.icon ? escapeXml(u.icon) + ' ' : ''}<code>${escapeXml(u.uuid)}</code>` +
+    `<li><button type="button" class="osint-btn" ` +
+    `data-osint-query="${escapeXml(u.uuid)}" ` +
+    `title="OSINT: open Google searches for this UUID">🔍</button>` +
+    `${u.icon ? escapeXml(u.icon) + ' ' : ''}<code>${escapeXml(u.uuid)}</code>` +
     (u.name ? ` — ${escapeXml(u.name)} (${escapeXml(u.type)})` : '') +
     (u.solicited ? ' <span class="muted">— solicited</span>' : '') +
     '</li>'
@@ -1815,13 +1886,60 @@ function renderDeviceInfo(info) {
   // each independently null if this device has no RSSI-bearing observation
   // for that particular stat yet.
   const formatRssi = value => value != null ? `${value} dBm` : '—';
+
+  // Distinct alias names shown in the Unique aliases row. Base list is the
+  // server's time-sliced, as-of UNIQUE_ALIASES_QUERY result (info.unique_aliases),
+  // deduped by name and ordered latest-first.
+  //
+  // We then union in any alias that is already present in the all-time Alias
+  // history response (info.alias_history) but missing from the sliced list, so
+  // the display never omits an alias the user can plainly see in Alias history.
+  // This is purely a client-side reconciliation of data already in the response
+  // -- NO server-side change. (alias_history is server-capped at 20 runs, so
+  // this reconciliation is itself bounded by whatever that response carries.)
+  //
+  // Two UI-only trims apply to both sources; the server response still carries
+  // the full data:
+  //   - last_seen_at is dropped from the display (kept server-side as it's
+  //     useful for the CSV export / future use), just not shown here.
+  //   - MAC-shaped aliases (the device echoing its own address, colon- OR
+  //     hyphen-separated, e.g. C0-CD-D6-EB-E9-6A) are hidden -- they aren't
+  //     human-meaningful names.
+  const macAliasRe = /^[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}$/i;
+  const aliasNames = [];
+  const aliasSeen = new Set();
+  const addAlias = name => {
+    if (!name || macAliasRe.test(name) || aliasSeen.has(name)) return;
+    aliasSeen.add(name);
+    aliasNames.push(name);
+  };
+  (info.unique_aliases || []).forEach(a => addAlias(a.alias));
+  (info.alias_history || []).forEach(a => addAlias(a.alias));
+  const uniqueAliasesHtml = aliasNames.length
+    ? `<ul class="alias-bullets">${aliasNames.map(name =>
+        `<li><button type="button" class="osint-btn" ` +
+        `data-osint-query="${escapeXml(name)}" ` +
+        `title="OSINT: open Google searches for this alias">🔍</button>${escapeXml(name)}</li>`
+      ).join('')}</ul>`
+    : '—';
+
   const compactRows = [
     ['Address', `${escapeXml(info.address)}<br>(${escapeXml(info.address_type)})`],
+    ['OUI', info.oui
+      ? `${escapeXml(info.oui)}<button type="button" class="osint-btn" ` +
+        `data-osint-query="${escapeXml(info.oui)}" ` +
+        `title="OSINT: open Google searches for this OUI">🔍</button>`
+      : '—'],
     ['Bearer', bearerLabel],
-    ['Manufacturer', info.manufacturer ? escapeXml(info.manufacturer) : '—'],
+    ['Manufacturer', info.manufacturer
+      ? `${escapeXml(info.manufacturer)}<button type="button" class="osint-btn" ` +
+        `data-osint-query="${escapeXml(info.manufacturer)}" ` +
+        `title="OSINT: open Google searches for this manufacturer">🔍</button>`
+      : '—'],
     ['Appearance', info.appearance != null ? info.appearance : '—'],
     ['First seen', formatIsoTime(info.first_seen_at)],
     ['Last seen', formatIsoTime(info.last_seen_at)],
+    ['Unique aliases', uniqueAliasesHtml],
   ];
 
   // org_name/oui are only present for an OUI-sourced match; alias,
@@ -1923,6 +2041,7 @@ function renderDeviceInfo(info) {
       <table class="kv compact">${compactRows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>
       <div class="sidebar-footer">
         <button type="button" id="export-csv-btn">Export CSV</button>
+        <button type="button" id="view-all-time-btn">View All Time</button>
       </div>
     </div>
     <div id="content">
@@ -1944,7 +2063,7 @@ function renderDeviceInfo(info) {
       </section>
       <section>
         <h3>Advertised service UUIDs <button type="button" id="connect-btn"></button></h3>
-        <ul>${uuidList(advertisedUuids)}</ul>
+        <ul class="uuid-list">${uuidList(advertisedUuids)}</ul>
       </section>
       <section>
         <h3>Service data</h3>
@@ -1959,6 +2078,26 @@ function renderDeviceInfo(info) {
   `;
 }
 
+// /api/device URL for a device, carrying the time window as start/end. Only the
+// modal's Unique aliases list is filtered by these server-side; every other
+// field in the response is all-time.
+//
+// Uses lastWindow -- the exact [start, end] the chart was last rendered with --
+// NOT currentWindow(). currentWindow() in relative mode recomputes end = now on
+// every call, so by the time the modal opens (or re-polls) its window has slid
+// forward past the slice the user is actually looking at, filtering out aliases
+// for a device that is plainly visible on the chart and making it read "None".
+// lastWindow is the slice on screen, so the modal always matches the chart; it
+// also updates on the next poll whenever a reload changes what's displayed.
+function deviceDetailUrl(address) {
+  const win = lastWindow || { start: null, end: null };
+  const params = new URLSearchParams();
+  if (win.start != null) params.set('start', toApiIso(new Date(win.start)));
+  if (win.end != null) params.set('end', toApiIso(new Date(win.end)));
+  const qs = params.toString();
+  return '/api/device/' + encodeURIComponent(address) + (qs ? '?' + qs : '');
+}
+
 async function openModal(address) {
   const backdrop = document.getElementById('modal-backdrop');
   const body = document.getElementById('modal-body');
@@ -1967,9 +2106,16 @@ async function openModal(address) {
   lastDeviceInfoJson = null;
   lastConnectState = null;
   body.innerHTML = '<p style="grid-column:1/-1">Loading…</p>';
+  // Reset any drag offset / manual resize from a previous open so each device
+  // opens centered at the default size.
+  const modalEl = document.getElementById('modal');
+  modalEl.style.setProperty('--modal-dx', '0px');
+  modalEl.style.setProperty('--modal-dy', '0px');
+  modalEl.style.width = '';
+  modalEl.style.height = '';
   backdrop.classList.add('open');
   try {
-    const res = await fetch('/api/device/' + encodeURIComponent(address));
+    const res = await fetch(deviceDetailUrl(address));
     // The user can click a different device (or close the modal) before
     // this fetch resolves -- currentDeviceAddress has since moved on, so
     // without this check a slow-to-load device A response landing after a
@@ -1995,6 +2141,27 @@ async function openModal(address) {
   modalRefreshTimer = setInterval(() => refreshModal(address), MODAL_REFRESH_POLL_MS);
 }
 
+// OSINT helper for the 🔍 button next to the Manufacturer value. A single
+// click opens five Google tabs for the given value: plain web search (quoted
+// and unquoted), AI Mode (udm=50, unquoted), and image search (udm=2, quoted
+// and unquoted). All five window.open calls fire synchronously inside the
+// originating click so they count as one user gesture -- a popup blocker may
+// still hold back the later tabs, in which case the browser surfaces its own
+// "popups blocked" prompt to let them through.
+function runOsintSearch(value) {
+  if (!value) return;
+  const q = encodeURIComponent(value);
+  const qq = encodeURIComponent(`"${value}"`);
+  const urls = [
+    `https://www.google.com/search?q=${qq}`,
+    `https://www.google.com/search?q=${q}`,
+    `https://www.google.com/search?udm=50&q=${q}`,
+    `https://www.google.com/search?udm=2&q=${qq}`,
+    `https://www.google.com/search?udm=2&q=${q}`,
+  ];
+  urls.forEach(url => window.open(url, '_blank', 'noopener'));
+}
+
 function closeModal() {
   document.getElementById('modal-backdrop').classList.remove('open');
   currentDeviceAddress = null;
@@ -2004,6 +2171,37 @@ function closeModal() {
   clearInterval(modalRefreshTimer);
   modalRefreshTimer = null;
 }
+
+// Drag the device modal by its top handle. Mirrors the statsResize/columnResize
+// pattern: mousedown captures the starting pointer + current offset, window
+// mousemove updates the --modal-dx/--modal-dy translate offset on #modal (the
+// flex-centered position stays the origin), window mouseup ends the drag. The
+// offset lives on #modal (not #modal-body), so it survives the 2s innerHTML
+// rebuilds in refreshModal; openModal resets it so each device opens centered.
+let modalDrag = null; // { startX, startY, baseDx, baseDy }
+
+document.getElementById('modal-drag-handle').addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  const modalEl = document.getElementById('modal');
+  const cs = getComputedStyle(modalEl);
+  const baseDx = parseFloat(cs.getPropertyValue('--modal-dx')) || 0;
+  const baseDy = parseFloat(cs.getPropertyValue('--modal-dy')) || 0;
+  modalDrag = { startX: e.clientX, startY: e.clientY, baseDx, baseDy };
+  document.body.classList.add('modal-dragging');
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!modalDrag) return;
+  const modalEl = document.getElementById('modal');
+  modalEl.style.setProperty('--modal-dx', (modalDrag.baseDx + (e.clientX - modalDrag.startX)) + 'px');
+  modalEl.style.setProperty('--modal-dy', (modalDrag.baseDy + (e.clientY - modalDrag.startY)) + 'px');
+});
+
+window.addEventListener('mouseup', () => {
+  if (!modalDrag) return;
+  modalDrag = null;
+  document.body.classList.remove('modal-dragging');
+});
 
 // Re-fetches the device info every tick (tags, classifications, UUIDs,
 // service data) but only actually touches the DOM if it differs from what's
@@ -2031,7 +2229,7 @@ async function refreshModal(address) {
   const tagInputFocused = () => document.activeElement === document.getElementById('tag-input');
   if (!tagInputFocused()) {
     try {
-      const res = await fetch('/api/device/' + encodeURIComponent(address));
+      const res = await fetch(deviceDetailUrl(address));
       if (res.ok && address === currentDeviceAddress && !tagInputFocused()) {
         const info = await res.json();
         const infoJson = JSON.stringify(info);
@@ -2213,7 +2411,34 @@ function renderConnectButton(state) {
 // response instead of navigating away from the page.
 function exportDeviceCsv() {
   if (!currentDeviceAddress) return;
-  window.location.href = `/api/device/${encodeURIComponent(currentDeviceAddress)}/export.csv`;
+  // Pass the current time window so the export matches the selected range
+  // (the backend clips observations to [start, end]). No filter params: this
+  // is a single device, so q/mode/top don't apply.
+  const { start, end } = currentWindow();
+  const params = new URLSearchParams();
+  if (start) params.set('start', toApiIso(start));
+  if (end) params.set('end', toApiIso(end));
+  const qs = params.toString();
+  window.location.href = `/api/device/${encodeURIComponent(currentDeviceAddress)}/export.csv`
+    + (qs ? `?${qs}` : '');
+}
+
+// "View All Time" footer button: filter the main view to just this device's MAC
+// over an unbounded (all-time) window, then reopen the modal on that new view.
+// Uses the existing controls only -- the Range (absolute) mode with both date
+// fields cleared is an unbounded window (see currentWindow), so loadData sends
+// no start/end. setTimeMode auto-fills the dates when switching to absolute, so
+// the clears come after it.
+async function viewAllTimeForDevice(address) {
+  if (!address) return;
+  document.getElementById('filter-box').value = address;
+  document.getElementById('filter-mode').value = 'equals';
+  document.getElementById('time-mode').value = 'absolute';
+  setTimeMode('absolute');
+  document.getElementById('abs-start').value = '';
+  document.getElementById('abs-end').value = '';
+  await loadData();
+  openModal(address);
 }
 
 function toggleConnection() {
@@ -2418,6 +2643,9 @@ document.getElementById('modal-backdrop').addEventListener('click', (e) => {
   if (removeBtn) { removeTag(removeBtn.dataset.tag); return; }
   if (e.target.id === 'connect-btn') toggleConnection();
   if (e.target.id === 'export-csv-btn') exportDeviceCsv();
+  if (e.target.id === 'view-all-time-btn') { viewAllTimeForDevice(currentDeviceAddress); return; }
+  const osintBtn = e.target.closest('.osint-btn');
+  if (osintBtn) { runOsintSearch(osintBtn.dataset.osintQuery); return; }
 });
 document.getElementById('modal-backdrop').addEventListener('keydown', (e) => {
   if (e.target.id === 'tag-input' && e.key === 'Enter') {
@@ -2434,7 +2662,20 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('resize', () => {
   if (viewMode === 'points' ? allPoints : allDots) renderCurrent();
 });
-document.getElementById('refresh').addEventListener('click', loadData);
+// Refresh applies the current filter/time-range fields. Same behavior as
+// committing a time range with Enter: it stops auto-play first (if running), so
+// a manual refresh onto a large range doesn't leave auto-refresh re-fetching it
+// every couple seconds (the OOM case). Shares onTimeRangeChange so the two can't
+// drift apart.
+document.getElementById('refresh').addEventListener('click', onTimeRangeChange);
+// Export every device in the current filtered view as one combined CSV. A
+// plain navigation (not fetch+Blob) -- /api/export.csv sends
+// Content-Disposition: attachment, so the browser downloads instead of
+// navigating away. Same start/end/q/mode/top params the dashboard itself
+// uses, so the export matches exactly what's on screen.
+document.getElementById('export-all-btn').addEventListener('click', () => {
+  window.location.href = '/api/export.csv?' + currentQueryParams().toString();
+});
 document.getElementById('meta').addEventListener('click', (e) => {
   const open = document.getElementById('stats-panel').classList.toggle('open');
   e.currentTarget.setAttribute('aria-expanded', String(open));
@@ -2470,23 +2711,53 @@ document.getElementById('auto-refresh-toggle').addEventListener('click', () => {
   setAutoRefreshActive(autoRefreshTimer === null);
 });
 
+// Filter and time-range edits hit the server (filtering/windowing is done
+// server-side), which is expensive on large datasets -- so edits are NOT applied
+// while typing. They take effect only when the user commits with Enter, or
+// clicks Refresh (which calls loadData() and reads the current field values).
+// Deliberately not on 'change'/blur either: tabbing out of a field shouldn't
+// fire a request the user didn't ask for.
+function applyOnEnter(el, handler) {
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); handler(); }
+  });
+}
+
+// Committing a time range also stops auto-play (if running): auto-refresh
+// re-fetching a large range every couple seconds is what was OOMing, so the user
+// re-starts auto-play explicitly afterward. Programmatic range changes
+// (viewAllTimeForDevice, drag-select) handle their own reload below.
+function onTimeRangeChange() {
+  if (autoRefreshTimer) setAutoRefreshActive(false);
+  loadData();
+}
+['rel-days', 'rel-hours', 'rel-minutes', 'abs-start', 'abs-end'].forEach((id) => {
+  applyOnEnter(document.getElementById(id), onTimeRangeChange);
+});
+
 document.getElementById('view-mode').addEventListener('change', (e) => {
   viewMode = e.target.value;
   loadData();
 });
-document.getElementById('time-mode').addEventListener('change', (e) => setTimeMode(e.target.value));
+document.getElementById('time-mode').addEventListener('change', (e) => {
+  setTimeMode(e.target.value);
+  onTimeRangeChange();
+});
 
 // Filter/top-N controls now change what the server returns, not just what's
 // drawn from an already-fetched array, so they need a re-fetch (loadData)
-// rather than a re-render. The free-text box and the top-N number field
-// debounce so a fast typist/scroller doesn't fire one request per keystroke.
+// rather than a re-render. The free-text filter box applies only on Enter (or
+// Refresh) -- typing no longer fires a request, since a per-keystroke server
+// round-trip was expensive on large datasets. The discrete controls (mode
+// select, Top checkbox) apply immediately on change; the Top-N number field
+// still debounces its keystrokes.
 const FILTER_DEBOUNCE_MS = 300;
 let filterDebounceTimer = null;
 function scheduleLoadData() {
   clearTimeout(filterDebounceTimer);
   filterDebounceTimer = setTimeout(loadData, FILTER_DEBOUNCE_MS);
 }
-document.getElementById('filter-box').addEventListener('input', scheduleLoadData);
+applyOnEnter(document.getElementById('filter-box'), loadData);
 document.getElementById('filter-mode').addEventListener('change', loadData);
 document.getElementById('top-enabled').addEventListener('change', () => {
   syncTopNEnabled();

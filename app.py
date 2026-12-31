@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import atexit
 import bisect
 import csv
 import datetime
@@ -185,8 +186,6 @@ _SVC = _Partitions(
 
 
 def fetch_points_rows(conn, start, end):
-    """Points-scatter rows over [start, end], shaped and ordered like the legacy
-    POINTS_QUERY (JOIN to global devices, ORDER BY address, seen_at)."""
     rows = []
     for alias, table in _RAW.iter_tables(conn, start, end):
         sql = (
@@ -210,7 +209,6 @@ def fetch_points_rows(conn, start, end):
 
 
 def fetch_rssi_history(conn, device_id, limit):
-    """Newest ``limit`` non-null RSSI samples for a device, seen_at DESC."""
     out = []
     for alias, table in _RAW.iter_tables(conn, None, None, newest_first=True):
         sql = ('SELECT seen_at, rssi FROM %s."%s" '
@@ -224,19 +222,25 @@ def fetch_rssi_history(conn, device_id, limit):
     return out[:limit]
 
 
-def fetch_export_observations(conn, device_id):
-    """Every observation for a device, (session_id, seen_at, rssi), seen_at ASC."""
+def fetch_export_observations(conn, device_id, start=None, end=None):
     out = []
-    for alias, table in _RAW.iter_tables(conn, None, None):
+    for alias, table in _RAW.iter_tables(conn, start, end):
         sql = ('SELECT session_id, seen_at, rssi FROM %s."%s" '
-               'WHERE device_id = ? ORDER BY seen_at' % (alias, table))
-        out.extend(conn.execute(sql, (device_id,)).fetchall())
+               'WHERE device_id = ?' % (alias, table))
+        params = [device_id]
+        if start:
+            sql += ' AND seen_at >= ?'
+            params.append(start)
+        if end:
+            sql += ' AND seen_at <= ?'
+            params.append(end)
+        sql += ' ORDER BY seen_at'
+        out.extend(conn.execute(sql, params).fetchall())
     out.sort(key=lambda r: r[1])
     return out
 
 
 def fetch_service_data_history(conn, device_id):
-    """(uuid_id, data_hex, seen_at) for a device, seen_at DESC."""
     out = []
     for alias, table in _SVC.iter_tables(conn, None, None):
         sql = ('SELECT uuid_id, data_hex, seen_at FROM %s."%s" '
@@ -247,7 +251,6 @@ def fetch_service_data_history(conn, device_id):
 
 
 def fetch_service_data_timeline(conn, device_id):
-    """(seen_at, uuid_id, data_hex) for a device, seen_at ASC (CSV export)."""
     out = []
     for alias, table in _SVC.iter_tables(conn, None, None):
         sql = ('SELECT seen_at, uuid_id, data_hex FROM %s."%s" '
@@ -256,7 +259,10 @@ def fetch_service_data_timeline(conn, device_id):
     out.sort(key=lambda r: r[0])
     return out
 BLUEZ_MONITOR_PATH = os.path.join(SCRIPT_DIR, 'bluez_monitor.py')
+MONITOR_LOG_PATH = os.path.join(SCRIPT_DIR, 'data', 'monitor_log.txt')
 ASSETS_DIR = os.path.join(SCRIPT_DIR, 'data', 'assets')
+MCP_SERVER_PATH = os.path.join(SCRIPT_DIR, 'mcp_server.py')
+MCP_LOG_PATH = os.path.join(SCRIPT_DIR, 'data', 'mcp_log.txt')
 DEBUG_MODE = False
 MONITOR_STOP_TIMEOUT_SECONDS = 20
 MONITOR_FORCE_STOP_GRACE_SECONDS = 5
@@ -277,13 +283,13 @@ DEFAULT_PERIODIC_RESTART = True
 DEFAULT_PERIODIC_RESTART_INTERVAL_MINUTES = 60
 MIN_PERIODIC_RESTART_INTERVAL_MINUTES = 5
 MAX_PERIODIC_RESTART_INTERVAL_MINUTES = 1440
-DEFAULT_COLUMN_ORDER = ('count', 'rssi', 'uuid', 'first_seen', 'last_seen', 'mac', 'type', 'tags', 'service_data')
-DEFAULT_HIDDEN_COLUMNS = ('mac', 'service_data')
+DEFAULT_COLUMN_ORDER = ('count', 'rssi', 'uuid', 'first_seen', 'last_seen', 'mac', 'oui', 'type', 'tags', 'service_data')
+DEFAULT_HIDDEN_COLUMNS = ('mac', 'oui', 'service_data')
 ALLOWED_COLUMNS = set(DEFAULT_COLUMN_ORDER)
 DEFAULT_COLUMN_WIDTHS = {
     'count': 50, 'rssi': 50, 'uuid': 50,
     'first_seen': 110, 'last_seen': 110,
-    'mac': 130, 'type': 65, 'tags': 160, 'service_data': 90,
+    'mac': 130, 'oui': 160, 'type': 65, 'tags': 160, 'service_data': 90,
 }
 MIN_COLUMN_WIDTH = 24
 MAX_COLUMN_WIDTH = 400
@@ -473,7 +479,7 @@ def _seed_reference_tables_if_needed(db):
             category_id          INTEGER REFERENCES categories(category_id) ON DELETE SET NULL,
             name                 TEXT NOT NULL,
             icon                 TEXT,
-            color                TEXT CHECK (color IN ('RED','YELLOW','GREEN','PINK'))
+            color                TEXT CHECK (color IN ('RED','YELLOW','GREEN','PINK','ORANGE'))
         )
     ''')
     db.execute('''
@@ -482,7 +488,7 @@ def _seed_reference_tables_if_needed(db):
             name        TEXT NOT NULL UNIQUE,
             description TEXT,
             icon        TEXT,
-            color       TEXT NOT NULL CHECK (color IN ('RED','YELLOW','GREEN','PINK'))
+            color       TEXT NOT NULL CHECK (color IN ('RED','YELLOW','GREEN','PINK','ORANGE'))
         )
     ''')
     db.execute('''
@@ -878,17 +884,33 @@ def _multi_alias_addresses():
     histories_db = get_histories_db()
     if not _histories_tables_exist(histories_db):
         return set()
-    multi_device_ids = {
-        device_id for (device_id,) in histories_db.execute(
-            'SELECT device_id FROM device_alias_history GROUP BY device_id HAVING COUNT(DISTINCT alias) > 1'
-        ).fetchall()
-    }
+    human_alias_counts = {}
+    for device_id, alias in histories_db.execute(
+        'SELECT DISTINCT device_id, alias FROM device_alias_history'
+    ).fetchall():
+        if alias and not MAC_STYLE_ALIAS_RE.match(alias):
+            human_alias_counts[device_id] = human_alias_counts.get(device_id, 0) + 1
+    multi_device_ids = {device_id for device_id, count in human_alias_counts.items() if count > 1}
     if not multi_device_ids:
         return set()
     return {
         address for device_id, address in get_db().execute('SELECT device_id, address FROM devices').fetchall()
         if device_id in multi_device_ids
     }
+
+
+def _auto_connect_addresses():
+    if not os.path.exists(HISTORIES_DB_PATH):
+        return set()
+    conn = get_connections_db()
+    try:
+        return {
+            address for (address,) in conn.execute(
+                'SELECT address FROM auto_connect_successes'
+            ).fetchall()
+        }
+    except sqlite3.OperationalError:
+        return set()
 
 
 def _display_alias_by_device():
@@ -1136,6 +1158,15 @@ def _manufacturer_id_hex(manufacturer_id):
     return f'0x{manufacturer_id:04X}'
 
 
+def _has_human_alias(alias, address):
+    a = (alias or '').strip()
+    if not a or MAC_STYLE_ALIAS_RE.match(a):
+        return False
+    if address and a.lower() == address.strip().lower():
+        return False
+    return True
+
+
 def _build_search_fields(address, alias, alias_history_text, address_type, manufacturer,
                           manufacturer_id_hex, manufacturerdata_id, oui, org_names,
                           category_names, category_descriptions, color,
@@ -1161,6 +1192,7 @@ def _build_search_fields(address, alias, alias_history_text, address_type, manuf
         'data': service_data_text,
         'tags': ','.join(tags) if tags else None,
         'bt_type': bearer,
+        'named': 'true' if _has_human_alias(alias, address) else 'false',
     }
 
 
@@ -1187,9 +1219,9 @@ _FIELD_TERM_RE = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*):"(.*)"$', re.DOTALL)
 FIELD_SEARCH_KEYS = {
     'mac_addr', 'alias', 'mac_type', 'manufacturer_name', 'manufacturer_id',
     'oui_id', 'oui_name', 'category_names', 'category_description', 'color',
-    'uuid', 'data', 'tags', 'bt_type',
+    'uuid', 'data', 'tags', 'bt_type', 'named',
 }
-ENUM_FIELD_KEYS = {'mac_type', 'color', 'bt_type'}
+ENUM_FIELD_KEYS = {'mac_type', 'color', 'bt_type', 'named'}
 
 
 def _unescape_filter_text(s):
@@ -1358,6 +1390,7 @@ def _filtered_dots_rows(start, end, filter_groups, not_equals):
     tags_by_address = _tags_by_address()
     service_data_bytes_by_address = _service_data_bytes_by_address()
     multi_alias_addresses = _multi_alias_addresses()
+    auto_connect_addresses = _auto_connect_addresses()
     display_alias_by_device = _display_alias_by_device()
     alias_search_text_by_device = _alias_search_text_by_device()
     db = get_db()
@@ -1417,9 +1450,11 @@ def _filtered_dots_rows(start, end, filter_groups, not_equals):
             'icons': icons.split(',') if icons else [],
             'color': color,
             'tags': tags,
+            'org_name': org_names,
             'service_data_bytes': service_data_bytes_by_address.get(address, 0),
             'bearer': bearer,
             'multi_alias': address in multi_alias_addresses,
+            'auto_connected': address in auto_connect_addresses,
         })
     return result, device_id_by_address, classifications_by_device, manufacturerdata_id_by_device
 
@@ -1544,6 +1579,7 @@ def points():
     tags_by_address = _tags_by_address()
     service_data_bytes_by_address = _service_data_bytes_by_address()
     multi_alias_addresses = _multi_alias_addresses()
+    auto_connect_addresses = _auto_connect_addresses()
     display_alias_by_device = _display_alias_by_device()
     alias_search_text_by_device = _alias_search_text_by_device()
     db = get_db()
@@ -1599,9 +1635,11 @@ def points():
             'icons': icons.split(',') if icons else [],
             'color': color,
             'tags': tags,
+            'org_name': org_names,
             'service_data_bytes': service_data_bytes_by_address.get(address, 0),
             'bearer': bearer,
             'multi_alias': address in multi_alias_addresses,
+            'auto_connected': address in auto_connect_addresses,
         })
     result = _limit_to_top_addresses(result, lambda row: 1, top_n)
     if bucket_width_seconds is not None:
@@ -1625,6 +1663,21 @@ ALIAS_HISTORY_QUERY = '''
     WHERE device_id = ?
     ORDER BY first_seen_at DESC
     LIMIT ?
+'''
+
+UNIQUE_ALIASES_QUERY = '''
+    WITH runs AS (
+        SELECT alias, first_seen_at, last_seen_at,
+               LEAD(first_seen_at) OVER (ORDER BY first_seen_at) AS next_start
+        FROM device_alias_history
+        WHERE device_id = ?
+    )
+    SELECT alias, MAX(last_seen_at) AS latest_seen
+    FROM runs
+    WHERE (? IS NULL OR COALESCE(next_start, ?) >= ?)
+      AND (? IS NULL OR first_seen_at <= ?)
+    GROUP BY alias
+    ORDER BY latest_seen DESC
 '''
 
 RSSI_HISTORY_LIMIT = 10
@@ -1723,6 +1776,9 @@ def device_detail(address):
     if not os.path.exists(DB_PATH):
         return jsonify({'error': 'not found'}), 404
 
+    start = request.args.get('start')
+    end = request.args.get('end')
+
     db = get_db()
     settings_db = get_settings_db()
     row = db.execute(DEVICE_QUERY, (address,)).fetchone()
@@ -1734,9 +1790,14 @@ def device_detail(address):
     if os.path.exists(HISTORIES_DB_PATH) and _histories_tables_exist(get_histories_db()):
         histories_db = get_histories_db()
         alias_history_rows = histories_db.execute(ALIAS_HISTORY_QUERY, (device_id, ALIAS_HISTORY_LIMIT)).fetchall()
+        active_end_fallback = last_seen_at or '9999-12-31T23:59:59+00:00'
+        unique_alias_rows = histories_db.execute(
+            UNIQUE_ALIASES_QUERY, (device_id, start, active_end_fallback, start, end, end),
+        ).fetchall()
         service_data_history_rows = fetch_service_data_history(histories_db, device_id)
     else:
         alias_history_rows = []
+        unique_alias_rows = []
         service_data_history_rows = []
     uuid_labels = _service_uuid_labels(db, settings_db, {uuid_id for uuid_id, _, _ in service_data_history_rows})
 
@@ -1755,6 +1816,7 @@ def device_detail(address):
     return jsonify({
         'address': address,
         'address_type': address_type,
+        'oui': _oui_label(settings_db, address),
         'alias': alias,
         'manufacturer': manufacturer,
         'appearance': appearance,
@@ -1773,6 +1835,10 @@ def device_detail(address):
         'alias_history': [
             {'alias': alias, 'first_seen_at': first_seen_at, 'last_seen_at': last_seen_at}
             for alias, first_seen_at, last_seen_at in alias_history_rows
+        ],
+        'unique_aliases': [
+            {'alias': alias, 'last_seen_at': latest_seen}
+            for alias, latest_seen in unique_alias_rows
         ],
         'rssi_history': [
             {'seen_at': seen_at, 'rssi': rssi}
@@ -1854,25 +1920,25 @@ def _csv_cell(value):
     return str(value) if value not in (None, '') else '--'
 
 
-@app.route('/api/device/<address>/export.csv')
-def device_export_csv(address):
-    if not os.path.exists(DB_PATH):
-        return jsonify({'error': 'not found'}), 404
-
-    db = get_db()
-    settings_db = get_settings_db()
-    row = db.execute(DEVICE_QUERY, (address,)).fetchone()
-    if row is None:
-        return jsonify({'error': 'not found'}), 404
-
-    device_id, address, _, _, _, _, _, bearer, _, _ = row
-
-    oui_key = address.replace(':', '').upper()[:6]
+def _oui_label(settings_db, address):
     oui_display = ':'.join(address.split(':')[:3]).upper()
-    oui_org_row = settings_db.execute('SELECT org_name FROM ouids WHERE oui = ? LIMIT 1', (oui_key,)).fetchone()
-    oui_label = f'{oui_org_row[0]} ({oui_display})' if oui_org_row else f'Unknown ({oui_display})'
+    oui_key = address.replace(':', '').upper()[:6]
+    oui_org_row = settings_db.execute(
+        'SELECT org_name FROM ouids WHERE oui = ? LIMIT 1', (oui_key,)
+    ).fetchone()
+    return f'{oui_org_row[0]} ({oui_display})' if oui_org_row else f'Unknown ({oui_display})'
 
-    observations = fetch_export_observations(db, device_id)
+
+EXPORT_CSV_HEADER = [
+    'seen_at', 'mac_address', 'aliases', 'rssi', 'bearer', 'oui',
+    'manufacturer_id', 'uuid', 'service_data', 'service_data_decoded',
+]
+
+
+def _device_export_rows(db, settings_db, device_id, address, bearer, start=None, end=None):
+    oui_label = _oui_label(settings_db, address)
+
+    observations = fetch_export_observations(db, device_id, start, end)
 
     sessions = db.execute(EXPORT_SESSIONS_QUERY, (device_id,)).fetchall()
     session_window = {session_id: (start, end) for session_id, start, end in sessions}
@@ -1954,13 +2020,7 @@ def device_export_csv(address):
         for uuid, (_, dparts) in decoded_seen_by_uuid.items():
             service_data_decoded_by_session_uuid[(session_id, uuid)] = ','.join(dparts)
 
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-    writer.writerow([
-        'mac_address', 'seen_at', 'aliases', 'rssi', 'bearer', 'oui',
-        'manufacturer_id', 'uuid', 'service_data', 'service_data_decoded',
-    ])
-
+    rows = []
     last_known_rssi = None
     for session_id, seen_at, rssi in observations:
         if rssi is not None:
@@ -1969,19 +2029,42 @@ def device_export_csv(address):
             rssi = last_known_rssi
         alias = _latest_as_of(alias_starts, alias_values, seen_at)
         manufacturer_id = _latest_as_of(mfr_starts, mfr_values, seen_at)
-        common = [address, seen_at, alias, rssi, bearer, oui_label, _format_manufacturer(manufacturer_id)]
+        common = [seen_at, address, alias, rssi, bearer, oui_label, _format_manufacturer(manufacturer_id)]
 
         known_count = bisect.bisect_right(uuid_starts, seen_at)
         if known_count == 0:
-            writer.writerow([_csv_cell(v) for v in [*common, None, None, None]])
+            rows.append([_csv_cell(v) for v in [*common, None, None, None]])
             continue
         for i in range(known_count):
             uuid = uuid_raw_values[i]
-            writer.writerow([_csv_cell(v) for v in [
+            rows.append([_csv_cell(v) for v in [
                 *common, uuid_display_values[i],
                 service_data_by_session_uuid.get((session_id, uuid)),
                 service_data_decoded_by_session_uuid.get((session_id, uuid)),
             ]])
+    return rows
+
+
+@app.route('/api/device/<address>/export.csv')
+def device_export_csv(address):
+    if not os.path.exists(DB_PATH):
+        return jsonify({'error': 'not found'}), 404
+
+    start = request.args.get('start')
+    end = request.args.get('end')
+
+    db = get_db()
+    settings_db = get_settings_db()
+    row = db.execute(DEVICE_QUERY, (address,)).fetchone()
+    if row is None:
+        return jsonify({'error': 'not found'}), 404
+
+    device_id, address, _, _, _, _, _, bearer, _, _ = row
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(EXPORT_CSV_HEADER)
+    writer.writerows(_device_export_rows(db, settings_db, device_id, address, bearer, start, end))
 
     filename = f"{address.replace(':', '-')}_export.csv"
 
@@ -1989,6 +2072,47 @@ def device_export_csv(address):
         buf.getvalue().encode('utf-8-sig'),
         mimetype='text/csv',
         headers={'Content-Disposition': f'attachment; filename="{filename}"'},
+    )
+
+
+@app.route('/api/export.csv')
+def devices_export_csv():
+    if not os.path.exists(DB_PATH):
+        return jsonify({'error': 'not found'}), 404
+
+    start = request.args.get('start')
+    end = request.args.get('end')
+    filter_groups, not_equals = _parse_query_filter()
+    top_n = _parse_top_n()
+
+    result, device_id_by_address, _, _ = _filtered_dots_rows(start, end, filter_groups, not_equals)
+    result = _limit_to_top_addresses(result, lambda row: row['obs_count'] or 0, top_n)
+
+    db = get_db()
+    settings_db = get_settings_db()
+    seen_addresses = set()
+    rows = []
+    for row in result:
+        address = row['address']
+        if address in seen_addresses:
+            continue
+        seen_addresses.add(address)
+        device_id = device_id_by_address.get(address)
+        if device_id is None:
+            continue
+        rows.extend(_device_export_rows(db, settings_db, device_id, address, row['bearer'], start, end))
+
+    rows.sort(key=lambda r: r[0])
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(EXPORT_CSV_HEADER)
+    writer.writerows(rows)
+
+    return Response(
+        buf.getvalue().encode('utf-8-sig'),
+        mimetype='text/csv',
+        headers={'Content-Disposition': 'attachment; filename="devices_export.csv"'},
     )
 
 
@@ -2537,13 +2661,76 @@ def _launch_monitor(settings_db):
     ]
     if DEBUG_MODE:
         monitor_args.append('--debug')
-    subprocess.Popen(
-        monitor_args,
-        cwd=SCRIPT_DIR,
-        stdout=None,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    log_handle = None
+    try:
+        log_handle = open(MONITOR_LOG_PATH, 'a')
+        log_handle.write(
+            f'\n--- monitor started {datetime.datetime.now().isoformat()} ---\n'
+        )
+        log_handle.flush()
+        stdout_target = log_handle
+        stderr_target = log_handle
+    except OSError:
+        stdout_target = None
+        stderr_target = subprocess.DEVNULL
+    try:
+        subprocess.Popen(
+            monitor_args,
+            cwd=SCRIPT_DIR,
+            stdout=stdout_target,
+            stderr=stderr_target,
+            start_new_session=True,
+        )
+    finally:
+        if log_handle is not None:
+            log_handle.close()
+    if stdout_target is not None:
+        print(f'Bluetooth events redirected to data/{os.path.basename(MONITOR_LOG_PATH)}')
+
+
+_mcp_server_proc = None
+
+
+def _terminate_mcp_server():
+    proc = _mcp_server_proc
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def _launch_mcp_server():
+    global _mcp_server_proc
+    log_handle = None
+    try:
+        log_handle = open(MCP_LOG_PATH, 'a')
+        log_handle.write(
+            f'\n--- mcp server started {datetime.datetime.now().isoformat()} ---\n'
+        )
+        log_handle.flush()
+        stdout_target = log_handle
+        stderr_target = log_handle
+    except OSError:
+        stdout_target = None
+        stderr_target = subprocess.DEVNULL
+    try:
+        _mcp_server_proc = subprocess.Popen(
+            [sys.executable, '-u', MCP_SERVER_PATH],
+            cwd=SCRIPT_DIR,
+            stdout=stdout_target,
+            stderr=stderr_target,
+        )
+    except OSError as exc:
+        print(f'Could not launch MCP server ({MCP_SERVER_PATH}): {exc}')
+        return
+    finally:
+        if log_handle is not None:
+            log_handle.close()
+    atexit.register(_terminate_mcp_server)
+    if stdout_target is not None:
+        print(f'MCP server started; logs in data/{os.path.basename(MCP_LOG_PATH)}')
 
 
 @app.route('/api/monitor/start', methods=['POST'])
@@ -2637,11 +2824,21 @@ separate process to manage in the first place.""")
         help="Forward --debug to every bluez_monitor.py launch, so it writes "
              "data/errors.log (default: errors are swallowed, no file created)",
     )
-    DEBUG_MODE = _parser.parse_args().debug
+    _parser.add_argument(
+        '--no-mcp', action='store_true',
+        help="Do not launch the MCP server (mcp_server.py) alongside the app. "
+             "By default it starts on 0.0.0.0:5001 (configurable via "
+             "BT_DEMYSTIFIER_MCP_HOST/PORT; see mcp_server.py).",
+    )
+    _args = _parser.parse_args()
+    DEBUG_MODE = _args.debug
 
     with app.app_context():
         settings_db = get_settings_db()
         if _get_auto_start(settings_db) and not _monitor_status_row(settings_db)[0]:
             _launch_monitor(settings_db)
+
+    if not _args.no_mcp:
+        _launch_mcp_server()
 
     app.run(host='0.0.0.0', port=5000, threaded=True)
